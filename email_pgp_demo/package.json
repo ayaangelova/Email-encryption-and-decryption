@@ -1,0 +1,12 @@
+{
+  "name": "email-pgp-demo",
+  "version": "1.0.0",
+  "description": "Demo for email encryption/decryption with OpenPGP.js",
+  "type": "module",
+  "scripts": {
+    "start": "node demo.js"
+  },
+  "dependencies": {
+    "openpgp": "^6.2.2"
+  }
+}

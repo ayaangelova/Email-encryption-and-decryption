@@ -1,0 +1,232 @@
+﻿<!DOCTYPE html>
+<html lang="bg">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OpenPGP E-mail Demo</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <h1>Криптиране и декриптиране на e-mail с OpenPGP</h1>
+
+        <div class="box">
+            <h2>1. Генериране на ключове</h2>
+            <p class="small-note">Натисни бутона, за да се генерират ключови двойки за Alice и Bob.</p>
+            <button id="generateBtn" class="btn-generate">Генерирай ключове за Alice и Bob</button>
+            <div id="generateStatus"></div>
+        </div>
+
+        <div class="box">
+            <h2>2. Създаване и криптиране на e-mail</h2>
+
+            <label for="subject">Тема</label>
+            <input id="subject" type="text" value="Demo: защитено e-mail съобщение" />
+
+            <label for="body">Текст на съобщението</label>
+            <textarea id="body">Здравей, Боб!
+
+            Това е примерно e-mail съобщение, защитено с OpenPGP.
+            То е:
+            - криптирано с публичния ключ на получателя;
+            - подписано с частния ключ на подателя.
+
+            Поздрави,
+            Алис</textarea>
+
+            <label for="alicePass">Парола за private key на Alice</label>
+            <input id="alicePass" type="password" placeholder="Въведи паролата на Alice" />
+
+            <button id="encryptBtn" class="btn-encrypt">Encrypt & Sign</button>
+
+            <div class="output-title">Криптирано съобщение</div>
+            <pre id="encryptedOutput"></pre>
+        </div>
+
+        <div class="box">
+            <h2>3. Декриптиране</h2>
+
+            <label for="bobPass">Парола за private key на Bob</label>
+            <input id="bobPass" type="password" placeholder="Въведи паролата на Bob" />
+
+            <button id="decryptBtn" class="btn-decrypt">Decrypt</button>
+
+            <div id="decryptStatus"></div>
+
+            <div class="output-title">Декриптирано съобщение</div>
+            <pre id="decryptedOutput"></pre>
+
+            <div class="output-title">Статус на подписа</div>
+            <pre id="signatureOutput"></pre>
+        </div>
+    </div>
+
+    <script type="module">
+        import * as openpgp from 'https://cdn.jsdelivr.net/npm/openpgp@5.11.3/+esm';
+
+        let alice = null;
+        let bob = null;
+        let encryptedMessage = '';
+
+        async function generateUser(name, email, passphrase) {
+            const { privateKey, publicKey, revocationCertificate } = await openpgp.generateKey({
+                type: 'ecc',
+                curve: 'curve25519',
+                userIDs: [{ name, email }],
+                passphrase,
+                format: 'armored'
+            });
+
+            return {
+                name,
+                email,
+                passphrase,
+                privateKey,
+                publicKey,
+                revocationCertificate
+            };
+        }
+
+        function setStatus(element, text, isError = false) {
+            element.textContent = text;
+            element.className = isError ? 'error' : 'success';
+        }
+
+        document.getElementById('generateBtn').addEventListener('click', async () => {
+            const status = document.getElementById('generateStatus');
+            setStatus(status, 'Генериране на ключове...');
+
+            try {
+                alice = await generateUser('Alice Sender', 'alice@example.com', 'alice-pass');
+                bob = await generateUser('Bob Receiver', 'bob@example.com', 'bob-pass');
+
+                document.getElementById('alicePass').value = '';
+                document.getElementById('bobPass').value = '';
+                document.getElementById('encryptedOutput').textContent = '';
+                document.getElementById('decryptedOutput').textContent = '';
+                document.getElementById('signatureOutput').textContent = '';
+                document.getElementById('decryptStatus').textContent = '';
+
+                setStatus(
+                    status,
+                    'Ключовете са генерирани успешно.\nAlice парола: alice-pass\nBob парола: bob-pass'
+                );
+            } catch (err) {
+                setStatus(status, 'Грешка при генериране на ключове: ' + err.message, true);
+            }
+        });
+
+        document.getElementById('encryptBtn').addEventListener('click', async () => {
+            const output = document.getElementById('encryptedOutput');
+
+            try {
+                if (!alice || !bob) {
+                    output.textContent = 'Първо генерирай ключовете.';
+                    return;
+                }
+
+                const enteredAlicePass = document.getElementById('alicePass').value;
+                if (!enteredAlicePass) {
+                    output.textContent = 'Въведи паролата на Alice.';
+                    return;
+                }
+
+                const subject = document.getElementById('subject').value;
+                const body = document.getElementById('body').value;
+
+                const rawEmailText = [
+                    `From: ${alice.name} <${alice.email}>`,
+                    `To: ${bob.name} <${bob.email}>`,
+                    `Subject: ${subject}`,
+                    'Content-Type: text/plain; charset="utf-8"',
+                    '',
+                    body
+                ].join('\n');
+
+                let alicePrivateKey;
+                try {
+                    alicePrivateKey = await openpgp.decryptKey({
+                        privateKey: await openpgp.readPrivateKey({ armoredKey: alice.privateKey }),
+                        passphrase: enteredAlicePass
+                    });
+                } catch (err) {
+                    output.textContent = 'Грешна парола за private key на Alice.';
+                    return;
+                }
+
+                const bobPublicKey = await openpgp.readKey({ armoredKey: bob.publicKey });
+
+                encryptedMessage = await openpgp.encrypt({
+                    message: await openpgp.createMessage({
+                        text: rawEmailText,
+                        format: 'utf8'
+                    }),
+                    encryptionKeys: bobPublicKey,
+                    signingKeys: alicePrivateKey,
+                    format: 'armored'
+                });
+
+                output.textContent = encryptedMessage;
+            } catch (err) {
+                output.textContent = 'Грешка при криптиране: ' + err.message;
+            }
+        });
+
+        document.getElementById('decryptBtn').addEventListener('click', async () => {
+            const status = document.getElementById('decryptStatus');
+            const decryptedOutput = document.getElementById('decryptedOutput');
+            const signatureOutput = document.getElementById('signatureOutput');
+
+            try {
+                if (!encryptedMessage) {
+                    setStatus(status, 'Няма криптирано съобщение за декриптиране.', true);
+                    return;
+                }
+
+                const enteredBobPass = document.getElementById('bobPass').value;
+                if (!enteredBobPass) {
+                    setStatus(status, 'Въведи паролата на Bob.', true);
+                    return;
+                }
+
+                let bobPrivateKey;
+                try {
+                    bobPrivateKey = await openpgp.decryptKey({
+                        privateKey: await openpgp.readPrivateKey({ armoredKey: bob.privateKey }),
+                        passphrase: enteredBobPass
+                    });
+                } catch (err) {
+                    setStatus(status, 'Грешна парола за private key на Bob.', true);
+                    decryptedOutput.textContent = '';
+                    signatureOutput.textContent = '';
+                    return;
+                }
+
+                const alicePublicKey = await openpgp.readKey({ armoredKey: alice.publicKey });
+                const message = await openpgp.readMessage({ armoredMessage: encryptedMessage });
+
+                const decrypted = await openpgp.decrypt({
+                    message,
+                    verificationKeys: alicePublicKey,
+                    decryptionKeys: bobPrivateKey,
+                    format: 'utf8'
+                });
+
+                decryptedOutput.textContent = decrypted.data;
+
+                const signature = decrypted.signatures[0];
+                try {
+                    await signature.verified;
+                    signatureOutput.textContent = 'Подписът е валиден.';
+                } catch (err) {
+                    signatureOutput.textContent = 'Подписът НЕ е валиден: ' + err.message;
+                }
+
+                setStatus(status, 'Декриптирането е успешно.');
+            } catch (err) {
+                setStatus(status, 'Грешка при декриптиране: ' + err.message, true);
+            }
+        });
+    </script>
+</body>
+</html>
